@@ -112,6 +112,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
         }
         case WM_ERASEBKGND:
             return 1;
+		case WM_SIZING:
+			RenderFrame();
+			return 1;
         case WM_DESTROY:
             PostQuitMessage(0);
             return 0;
@@ -129,11 +132,11 @@ int frameGDIwin() {
 		DispatchMessage(&msg);
 	}
 	if (running) {
-		RenderFrame();
 		if (DELAY) {
 			unsigned int framedelay=DELAY+lastTick-(lastTick=GetTickCount());
-			if (framedelay<=DELAY) Sleep(framedelay);
+			if (framedelay && framedelay<=DELAY) Sleep(framedelay-1);
 		}
+		RenderFrame();
 	} else {
 		DestroyBitmapSurface();
 		if (IsWindow(hwnd)) DestroyWindow(hwnd);

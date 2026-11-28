@@ -3,52 +3,11 @@
 #include <stdlib.h>
 #include "vis.h"
 #include "gdiwin.h"
+#include "../visfx.h"
 
 #define DUMPFILE "soniquevideodump.raw"
 
 typedef VisInfo* (*f_funci)();
-
-void customzoomandblur(unsigned long *v,unsigned long *vt,int XS,int YS) {
-	const float zoom=0.8;
-	unsigned long *vtp=vt;
-	//zoom
-	float centerx=XS/2;
-	float centery=YS/2;
-	for (int y=0;y<YS;y++) {
-		for (int x=0;x<XS;x++) {
-			int origx=(int)((x-centerx)*zoom+centerx);
-			int origy=(int)((y-centery)*zoom+centery);
-			//*(vtp++)=v[MAX(MIN(origx,XS-1),0)+MAX(MIN(origy,YS-1),0)*XS];	//Safe
-			*(vtp++)=v[origx+origy*XS];	//Unsafe (zoom<1)
-		}
-	}
-	//blur and darkness
-	const int s=3;
-	const int darkness=24;
-	for (int y=0;y<YS;y++) {
-		for (int x=0;x<XS;x++) {
-			if (y==0 || x==0 || x==(XS-1) || y==(YS-1)) {
-				v[x+XS*y]=vt[x+XS*y];
-				continue;
-			}
-			int t[4]={0};
-			vtp=vt+XS*(y-s/2)+(x-s/2);
-			for (int i=0;i<s;i++) {
-				for (int j=0;j<s;j++) {
-					for (int k=0;k<4;k++) {
-						t[k]+=((unsigned char*)vtp)[k];
-					}
-					vtp++;
-				}
-				vtp+=XS-s;
-			}
-			for (int k=0;k<4;k++) {
-				((unsigned char*)(&v[x+XS*y]))[k]=max(t[k]/(s*s)-darkness,0);
-			}
-		}
-	}
-	//memmove(v,vt,XS*YS*sizeof(unsigned long));
-}
 
 int main(int argc, char **argv) {
   //parse parameters
@@ -61,10 +20,9 @@ int main(int argc, char **argv) {
   char * customspectrum=NULL;
   int XS=640;
   int YS=400;
-  int delay=40;
+  int fps=30;
   int dumpframes=0;
   int framecount=0;
-  BOOL zoomandblur=TRUE;
   
   for (int i=2;i<argc;i+=2) {
 	  if (argv[i][0]!='-' || strlen(argv[i])!=2) {correctparameters=FALSE; break;}
@@ -79,10 +37,10 @@ int main(int argc, char **argv) {
 			  break;
 		  }
 		  case 'f': {
-			  delay=1000/atoi(argv[i+1]);
+			  fps=atoi(argv[i+1]);
 			  break;
 		  }
-		  case 'F': {
+		  case 'd': {
 			  dumpframes=atoi(argv[i+1]);
 			  break;
 		  }
@@ -98,8 +56,16 @@ int main(int argc, char **argv) {
 			  customvis=argv[i+1];
 			  break;
 		  }
-		  case 'z': {
-			  zoomandblur=(strlen(argv[i+1])==1 && argv[i+1][0]=='1');
+		  case 'E': {
+			  vis_effect=atoi(argv[i+1]);
+			  break;
+		  }
+		  case 'F': {
+			  vis_fog=atoi(argv[i+1]);
+			  break;
+		  }
+		  case 'Z': {
+			  vis_zoom=atoi(argv[i+1]);
 			  break;
 		  }
 		  default: {
@@ -109,7 +75,7 @@ int main(int argc, char **argv) {
 	  if (!correctparameters) break;
   }
   if (!correctparameters) {
-	  printf("Wrong arguments. Usage example: \n%s Spec_n_Hopp.svp [-r 640x400][-w defaultwaveform.raw][-s defaultspectrum.raw][-v vis.ini][-f 25 / -F 250][-z 1]\n", argv[0]);
+	  printf("Wrong arguments. Usage example: \n%s Spec_n_Hopp.svp [-r 640x400][-w defaultwaveform.raw][-s defaultspectrum.raw][-v vis.ini][-f 30 / -d 250]\n", argv[0]);
 	  return EXIT_FAILURE;
   }
   
@@ -128,7 +94,6 @@ int main(int argc, char **argv) {
   }
   
   unsigned long *v;								//video buffer
-  unsigned long *vt;							//Temporal video buffer for customzoomandblur
   
   VisInfo* vi=funci();
   printf("----- %s -----\n\n", vi->PluginName);
@@ -166,19 +131,13 @@ int main(int argc, char **argv) {
 	  fread(memspectrum,spectrumsize,1,spectrum);
   }
   if (vi->lRequired & SONIQUEVISPROC) {
-	  if (zoomandblur) {
-		puts("This effect enables native Sonique blur and zoom effect and will be simulated");
-		vt=malloc(XS*YS*sizeof(long));
-	  }
-	  else {
-		  puts("This effect enables native Sonique blur and zoom effect and will NOT be simulated");
-	  }
+	  printf("This effect enables native Sonique visfx and will be emulated\n| Effect: %d, Fog: %d, Zoom: %d |\n", vis_effect,vis_fog,vis_zoom);
   }
   
   if (vi->Version > 0) puts("This effect has mouse support");
   
   if (!dumpframes) {
-	  if(!(v=startGDIwin(XS, YS, delay, vi->PluginName, vi->Version>0 ? vi->Clicked : NULL))) {
+	  if(!(v=startGDIwin(XS, YS, 1000/fps, vi->PluginName, vi->Version>0 ? vi->Clicked : NULL))) {
 		  puts("Could not init GDI");
 		  return EXIT_FAILURE;
 	  }
@@ -216,8 +175,7 @@ int main(int argc, char **argv) {
 	  }
 
 	  if (vi->lRequired & SONIQUEVISPROC) {
-		  if (zoomandblur) customzoomandblur(v,vt,XS,YS);
-		  else for (int j=0;j<(XS*YS);j++) v[j]=0;
+		  visfx(v,XS,YS,XS);
 	  }
 	  vi->Render(v, XS, YS, XS, &vd);
 	  //for (int j=0;j<(XS*YS);j++) v[j]|=ALPHA_MASK;
@@ -234,7 +192,6 @@ int main(int argc, char **argv) {
 	  
   }
   if (vi->Version > 0) vi->Deinit();	//It seems that Deinit() first comes with version 1 effects
-  if ((vi->lRequired & SONIQUEVISPROC) && zoomandblur) free(vt);
   
   if (!dumpframes) {
 	  /*******/

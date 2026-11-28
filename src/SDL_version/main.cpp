@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include "SDL2/SDL.h"
 #include "vis.h"
+#include "../visfx.h"
 
 #define DUMPFILE "soniquevideodump.raw"
 
@@ -11,51 +12,7 @@ typedef VisInfo* (*f_funci)();
 
 using namespace std;
 
-void customzoomandblur(unsigned long *v,unsigned long *vt,int XS,int YS) {
-	const float zoom=0.8;
-	unsigned long *vtp=vt;
-	//zoom
-	float centerx=XS/2;
-	float centery=YS/2;
-	for (int y=0;y<YS;y++) {
-		for (int x=0;x<XS;x++) {
-			int origx=(int)((x-centerx)*zoom+centerx);
-			int origy=(int)((y-centery)*zoom+centery);
-			//*(vtp++)=v[MAX(MIN(origx,XS-1),0)+MAX(MIN(origy,YS-1),0)*XS];	//Safe
-			*(vtp++)=v[origx+origy*XS];	//Unsafe (zoom<1)
-		}
-	}
-	//blur and darkness
-	const int s=3;
-	const int darkness=24;
-	for (int y=0;y<YS;y++) {
-		for (int x=0;x<XS;x++) {
-			if (y==0 || x==0 || x==(XS-1) || y==(YS-1)) {
-				v[x+XS*y]=vt[x+XS*y];
-				continue;
-			}
-			int t[4]={0};
-			vtp=vt+XS*(y-s/2)+(x-s/2);
-			for (int i=0;i<s;i++) {
-				for (int j=0;j<s;j++) {
-					for (int k=0;k<4;k++) {
-						t[k]+=((unsigned char*)vtp)[k];
-					}
-					vtp++;
-				}
-				vtp+=XS-s;
-			}
-			for (int k=0;k<4;k++) {
-				((unsigned char*)(&v[x+XS*y]))[k]=max(t[k]/(s*s)-darkness,0);
-			}
-		}
-	}
-	//memmove(v,vt,XS*YS*sizeof(unsigned long));
-}
-
-
-int main(int argc, char ** argv)
-{
+int main(int argc, char ** argv) {
   //parse parameters
   bool correctparameters=argc>1;
   char defaultvis[]="vis.ini";
@@ -66,7 +23,7 @@ int main(int argc, char ** argv)
   char * customspectrum=nullptr;
   int XS=640;
   int YS=400;
-  int delay=40;
+  int fps=30;
   int dumpframes=0;
   int framecount=0;
   bool zoomandblur=true;
@@ -88,10 +45,10 @@ int main(int argc, char ** argv)
 			  break;
 		  }
 		  case 'f': {
-			  delay=1000/atoi(argv[i+1]);
+			  fps=atoi(argv[i+1]);
 			  break;
 		  }
-		  case 'F': {
+		  case 'd': {
 			  dumpframes=atoi(argv[i+1]);
 			  break;
 		  }
@@ -107,8 +64,16 @@ int main(int argc, char ** argv)
 			  customvis=argv[i+1];
 			  break;
 		  }
-		  case 'z': {
-			  zoomandblur=(strlen(argv[i+1])==1 && argv[i+1][0]=='1');
+		  case 'E': {
+			  vis_effect=atoi(argv[i+1]);
+			  break;
+		  }
+		  case 'F': {
+			  vis_fog=atoi(argv[i+1]);
+			  break;
+		  }
+		  case 'Z': {
+			  vis_zoom=atoi(argv[i+1]);
 			  break;
 		  }
 		  default: {
@@ -118,7 +83,7 @@ int main(int argc, char ** argv)
 	  if (!correctparameters) break;
   }
   if (!correctparameters) {
-	  cout<<"Wrong arguments. Usage example: " << std::endl << argv[0] << " Spec_n_Hopp.svp [-r 640x400][-w defaultwaveform.raw][-s defaultspectrum.raw][-v vis.ini][-f 25 / -F 250][-z 1]" << std::endl;
+	  cout<<"Wrong arguments. Usage example: " << std::endl << argv[0] << " Spec_n_Hopp.svp [-r 640x400][-w defaultwaveform.raw][-s defaultspectrum.raw][-v vis.ini][-f 30 / -d 250]" << std::endl;
 	  return EXIT_FAILURE;
   }
 	
@@ -137,7 +102,6 @@ int main(int argc, char ** argv)
   }
   
   unsigned long *v=new unsigned long[XS*YS];	//video buffer
-  unsigned long *vt;							//Temporal video buffer for customzoomandblur
   unsigned char mousebuttons=0xFF;
   
   VisInfo* vi=funci();
@@ -148,7 +112,7 @@ int main(int argc, char ** argv)
   unsigned long waveformsize,spectrumsize;
   unsigned long waveformcur=0,spectrumcur=0;
   if (vi->lRequired & VI_WAVEFORM) {
-	  cout << "This efect requires waveform"<< std::endl;
+	  cout << "This effect requires waveform"<< std::endl;
 	  waveform.open(customwaveform ? customwaveform : defaultwaveform, ios::binary);
 	  if (!waveform.is_open()) {
 		  cout << "Could not locate waveform file" << std::endl;
@@ -162,7 +126,7 @@ int main(int argc, char ** argv)
 	  waveform.read(memwaveform,waveformsize);
   }
   if (vi->lRequired & VI_SPECTRUM) {
-	  cout << "This efect requires spectrum"<< std::endl;
+	  cout << "This effect requires spectrum"<< std::endl;
 	  spectrum.open(customspectrum ? customspectrum : defaultspectrum, ios::binary);
 	  if (!spectrum.is_open()) {
 		  cout << "Could not locate spectrum file" << std::endl;
@@ -176,16 +140,10 @@ int main(int argc, char ** argv)
 	  spectrum.read(memspectrum,spectrumsize);
   }
   if (vi->lRequired & SONIQUEVISPROC) {
-	  if (zoomandblur) {
-		cout << "This efect enables native Sonique blur and zoom efect and will be simulated" << std::endl;
-		vt=new unsigned long[XS*YS];
-	  }
-	  else {
-		  cout << "This efect enables native Sonique blur and zoom efect and will NOT be simulated" << std::endl;
-	  }
+	cout << "This effect enables native Sonique visfx and will be emulated\n| Effect: " << vis_effect << ", Fog: " << vis_fog << ", Zoom: " << vis_zoom << " |" << std::endl;
   }
   
-  if (vi->Version > 0) cout << "This efect has mouse support" << std::endl;
+  if (vi->Version > 0) cout << "This effect has mouse support" << std::endl;
   
   if (!dumpframes) {
 	  if (SDL_Init(SDL_INIT_VIDEO)) {
@@ -232,8 +190,7 @@ int main(int argc, char ** argv)
 	  }
 
 	  if (vi->lRequired & SONIQUEVISPROC) {
-		  if (zoomandblur) customzoomandblur(v,vt,XS,YS);
-		  else for (int j=0;j<(XS*YS);j++) v[j]=0;
+		  visfx(v,XS,YS,XS);
 	  }
 	  vi->Render(v, XS, YS, XS, vd);
 	  //for (int j=0;j<(XS*YS);j++) v[j]|=ALPHA_MASK;
@@ -242,7 +199,7 @@ int main(int argc, char ** argv)
 	  
 	  if (!dumpframes) { 
 		  unsigned int newticks=SDL_GetTicks();
-		  int del=delay-(int)(newticks-lastticks);
+		  int del=1000/fps-(int)(newticks-lastticks);
 		  if (del>0) SDL_Delay(del);
 		  lastticks=newticks;
 		  
@@ -284,9 +241,8 @@ int main(int argc, char ** argv)
 	  }
 	  
   }
-  if (vi->Version > 0) vi->Deinit();	//It seems that Deinit() first comes with version 1 efects
+  if (vi->Version > 0) vi->Deinit();	//It seems that Deinit() first comes with version 1 effects
   delete[] v;
-  if ((vi->lRequired & SONIQUEVISPROC) && zoomandblur) delete[] vt;
   
   if (!dumpframes) {
 	  SDL_DestroyTexture(bitmap_tex);
