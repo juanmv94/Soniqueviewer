@@ -4,8 +4,9 @@
 #include "vis.h"
 #include "gdiwin.h"
 #include "../visfx.h"
+#include "../avirecorder.h"
 
-#define DUMPFILE "soniquevideodump.raw"
+#define DUMPFILE "soniquevideodump.avi"
 
 typedef VisInfo* (*f_funci)();
 
@@ -22,7 +23,7 @@ int main(int argc, char **argv) {
   int YS=400;
   int fps=30;
   int dumpframes=0;
-  int framecount=0;
+  AVI_WRITER aviw;
   
   for (int i=2;i<argc;i+=2) {
 	  if (argv[i][0]!='-' || strlen(argv[i])!=2) {correctparameters=FALSE; break;}
@@ -136,16 +137,13 @@ int main(int argc, char **argv) {
   
   if (vi->Version > 0) puts("This effect has mouse support");
   
-  if (!dumpframes) {
-	  if(!(v=startGDIwin(XS, YS, 1000/fps, vi->PluginName, vi->Version>0 ? vi->Clicked : NULL))) {
-		  puts("Could not init GDI");
-		  return EXIT_FAILURE;
-	  }
-  } else {
-	  v=malloc(XS*YS*sizeof(long));
-	  dump=fopen(DUMPFILE,"wb");
-	  if (!dump) {
-		  puts("Could not create dump file");
+  if(!(v=startGDIwin(XS, YS, 1000/fps, vi->PluginName, vi->Version>0 ? vi->Clicked : NULL))) {
+	  puts("Could not init GDI");
+	  return EXIT_FAILURE;
+  }
+  if (dumpframes) {
+	  if (!AVIStart(&aviw, DUMPFILE, XS, YS, fps, NULL)) {
+		  puts("Could not create AVI file");
 		  return EXIT_FAILURE;
 	  }
   }
@@ -177,27 +175,20 @@ int main(int argc, char **argv) {
 	  if (vi->lRequired & SONIQUEVISPROC) {
 		  visfx(v,XS,YS,XS);
 	  }
-	  vi->Render(v, XS, YS, XS, &vd);
+	  vi->Render(v+XS*YS-XS, XS, YS, -XS, &vd);
 	  //for (int j=0;j<(XS*YS);j++) v[j]|=ALPHA_MASK;
 	  
-	  framecount++;
-	  
-	  if (!dumpframes) {
-		  if (!frameGDIwin()) break;
-	  } else {
-		  fwrite((const char*)v,XS*YS*sizeof(unsigned long),1,dump);
-		  printf("frame %d/%d\n", framecount, dumpframes);
-		  if (framecount==dumpframes) break;
+	  if (!frameGDIwin()) break;
+	  if (dumpframes) {
+		  if (!AVIAddFrame(&aviw, v)) break;
+		  if (aviw.frame==dumpframes) break;
 	  }
 	  
   }
   if (vi->Version > 0) vi->Deinit();	//It seems that Deinit() first comes with version 1 effects
   
-  if (!dumpframes) {
-	  /*******/
-  } else {
-	  free(v);
-	  fclose(dump);
+  if (dumpframes) {
+	  AVIStop(&aviw);
   }
   return EXIT_SUCCESS;
 }

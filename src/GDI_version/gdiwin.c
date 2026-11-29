@@ -14,7 +14,7 @@ static int CreateBitmapSurface(void) {
     ZeroMemory(&bitmapInfo, sizeof(bitmapInfo));
     bitmapInfo.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bitmapInfo.bmiHeader.biWidth = WIDTH;
-    bitmapInfo.bmiHeader.biHeight = -HEIGHT;
+    bitmapInfo.bmiHeader.biHeight = HEIGHT;
     bitmapInfo.bmiHeader.biPlanes = 1;
     bitmapInfo.bmiHeader.biBitCount = 32;
     bitmapInfo.bmiHeader.biCompression = BI_RGB;
